@@ -783,6 +783,33 @@ class TestStravaDataUpdateCoordinator:
         async_request.assert_not_awaited()
 
     @pytest.mark.asyncio
+    async def test_fetch_weekly_totals_schedules_refresh_at_week_end(
+        self, hass: HomeAssistant, mock_config_entry
+    ):
+        """Weekly totals are refreshed when the week ends, not only on the next webhook."""
+        with patch("homeassistant.helpers.frame.report_usage"):
+            coordinator = StravaDataUpdateCoordinator(hass, entry=mock_config_entry)
+
+        week_end = int(datetime.now().timestamp()) + 3600
+        response = MagicMock()
+        response.json = AsyncMock(return_value=[])
+        with (
+            patch.object(
+                coordinator,
+                "_weekly_activity_window",
+                return_value=(week_end - 604800, week_end),
+            ),
+            patch.object(
+                coordinator.oauth_session,
+                "async_request",
+                new=AsyncMock(return_value=response),
+            ),
+        ):
+            await coordinator._fetch_weekly_totals()
+
+        assert coordinator.update_interval.total_seconds() == pytest.approx(3600, abs=5)
+
+    @pytest.mark.asyncio
     async def test_coordinator_data_update(
         self,
         hass: HomeAssistant,
