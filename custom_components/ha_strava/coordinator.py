@@ -313,6 +313,8 @@ class StravaDataUpdateCoordinator(DataUpdateCoordinator):
     async def _fetch_weekly_totals(self) -> dict:
         """Fetch and aggregate activities in the current Monday-to-Sunday week."""
         after, before = self._weekly_activity_window()
+        # Webhooks only fire for new activities, so refresh when the week ends to reset the totals
+        self.update_interval = timedelta(seconds=before - dt.now().timestamp())
 
         # Only aggregate types the user has selected to track, matching
         # _fetch_activities' filtering behavior.
