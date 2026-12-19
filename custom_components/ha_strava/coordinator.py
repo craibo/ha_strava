@@ -4,14 +4,16 @@ import asyncio
 import json
 import logging
 from datetime import datetime as dt
-from datetime import timedelta
+from datetime import timedelta, timezone
 from typing import Any, Tuple
 from zoneinfo import ZoneInfo
 
 import aiohttp
 from homeassistant.const import CONF_CLIENT_ID, CONF_CLIENT_SECRET
+from homeassistant.core import CALLBACK_TYPE, callback
 from homeassistant.exceptions import ConfigEntryAuthFailed
 from homeassistant.helpers import config_entry_oauth2_flow
+from homeassistant.helpers.event import async_track_point_in_time
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 
 from .const import (
@@ -119,6 +121,8 @@ class StravaDataUpdateCoordinator(DataUpdateCoordinator):
             name=DOMAIN,
             update_interval=None,  # Disable automatic polling - use webhooks only
         )
+        self._week_rollover_unsub: CALLBACK_TYPE | None = None
+        entry.async_on_unload(self._cancel_week_rollover_refresh)
 
     async def _async_update_data(self):
         """Fetch data from the Strava API.
@@ -310,9 +314,39 @@ class StravaDataUpdateCoordinator(DataUpdateCoordinator):
         week_end = week_start + timedelta(days=7)
         return int(week_start.timestamp()), int(week_end.timestamp())
 
+    @callback
+    def _cancel_week_rollover_refresh(self) -> None:
+        """Cancel the pending week-rollover refresh, if any."""
+        if self._week_rollover_unsub is not None:
+            self._week_rollover_unsub()
+            self._week_rollover_unsub = None
+
+    @callback
+    def _schedule_week_rollover_refresh(self, week_end: int) -> None:
+        """Refresh once when the weekly window ends so the weekly totals reset.
+
+        Webhooks only fire for new activities, so without this the weekly totals
+        would keep last week's values until the next upload. A fixed point in time
+        is used (not update_interval) because the coordinator re-arms interval
+        timers relative to "now" whenever data is set manually.
+        """
+        self._cancel_week_rollover_refresh()
+
+        @callback
+        def _refresh_on_week_end(_now: dt) -> None:
+            self._week_rollover_unsub = None
+            self.hass.async_create_task(self.async_request_refresh())
+
+        self._week_rollover_unsub = async_track_point_in_time(
+            self.hass,
+            _refresh_on_week_end,
+            dt.fromtimestamp(week_end, tz=timezone.utc),
+        )
+
     async def _fetch_weekly_totals(self) -> dict:
         """Fetch and aggregate activities in the current Monday-to-Sunday week."""
         after, before = self._weekly_activity_window()
+        self._schedule_week_rollover_refresh(before)
 
         # Only aggregate types the user has selected to track, matching
         # _fetch_activities' filtering behavior.

@@ -783,6 +783,51 @@ class TestStravaDataUpdateCoordinator:
         async_request.assert_not_awaited()
 
     @pytest.mark.asyncio
+    async def test_fetch_weekly_totals_schedules_refresh_at_week_end(
+        self, hass: HomeAssistant, mock_config_entry
+    ):
+        """A refresh is scheduled for the week end at a fixed point in time and re-armed per fetch."""
+        with patch("homeassistant.helpers.frame.report_usage"):
+            coordinator = StravaDataUpdateCoordinator(hass, entry=mock_config_entry)
+
+        week_end = int(datetime.now().timestamp()) + 3600
+        response = MagicMock()
+        response.json = AsyncMock(return_value=[])
+        with (
+            patch.object(
+                coordinator,
+                "_weekly_activity_window",
+                return_value=(week_end - 604800, week_end),
+            ),
+            patch.object(
+                coordinator.oauth_session,
+                "async_request",
+                new=AsyncMock(return_value=response),
+            ),
+            patch(
+                "custom_components.ha_strava.coordinator.async_track_point_in_time"
+            ) as track,
+        ):
+            await coordinator._fetch_weekly_totals()
+            first_unsub = track.return_value
+            await coordinator._fetch_weekly_totals()
+
+        assert coordinator.update_interval is None
+        assert track.call_count == 2
+        assert track.call_args.args[2].timestamp() == week_end
+        first_unsub.assert_called_once()
+
+        # Firing the timer requests a refresh and clears the stored handle
+        callback_fn = track.call_args.args[1]
+        with patch.object(
+            coordinator, "async_request_refresh", new=AsyncMock()
+        ) as request_refresh:
+            callback_fn(datetime.now())
+            await hass.async_block_till_done()
+        request_refresh.assert_awaited_once()
+        assert coordinator._week_rollover_unsub is None
+
+    @pytest.mark.asyncio
     async def test_coordinator_data_update(
         self,
         hass: HomeAssistant,
