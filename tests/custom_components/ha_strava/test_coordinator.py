@@ -36,6 +36,13 @@ from custom_components.ha_strava.const import (
 from custom_components.ha_strava.coordinator import StravaDataUpdateCoordinator
 
 
+@pytest.fixture(autouse=True)
+def _no_week_rollover_timer():
+    """Don't leave the real week-end timer pending after tests that never unload the entry."""
+    with patch("custom_components.ha_strava.coordinator.async_track_point_in_time"):
+        yield
+
+
 class TestStravaDataUpdateCoordinator:
     """Test StravaDataUpdateCoordinator class."""
 
