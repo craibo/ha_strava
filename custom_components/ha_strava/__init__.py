@@ -417,10 +417,123 @@ def _migrate_trophies_to_achievements_entities(
         )
 
 
+def _loaded_coordinators(hass: HomeAssistant) -> list[StravaDataUpdateCoordinator]:
+    """Return the coordinators of all loaded entries, or raise if there are none."""
+    coordinators = list(hass.data.get(DOMAIN, {}).values())
+    if not coordinators:
+        raise ServiceValidationError(
+            "Strava is not loaded. It may still be starting or reloading; try again shortly."
+        )
+    return coordinators
+
+
+def _async_register_services(hass: HomeAssistant) -> None:
+    """Register the domain services."""
+
+    async def async_handle_update_activity(call: ServiceCall) -> None:
+        """Handle the update_activity service call."""
+        activity_id = call.data["activity_id"]
+
+        fields = {}
+        for key in (
+            "sport_type",
+            "name",
+            "description",
+            "gear_id",
+            "trainer",
+            "commute",
+            "hide_from_home",
+            "private_note",
+        ):
+            if key in call.data:
+                fields[key] = call.data[key]
+
+        # Find the coordinator that owns this activity
+        target_coordinator = None
+        for coord in _loaded_coordinators(hass):
+            current_data = coord.data or {}
+            for activity in current_data.get("activities") or []:
+                if str(activity.get("id")) == str(activity_id):
+                    target_coordinator = coord
+                    break
+            if target_coordinator:
+                break
+
+        if target_coordinator is None:
+            raise ServiceValidationError(
+                "Activity not found in any tracked athlete's recent activities. "
+                "Trigger a refresh first or check the activity ID."
+            )
+
+        await target_coordinator.async_update_activity(activity_id, **fields)
+
+    _VALID_SPORT_TYPES = [t for t in SUPPORTED_ACTIVITY_TYPES if t != "Other"]
+
+    hass.services.async_register(
+        DOMAIN,
+        SERVICE_UPDATE_ACTIVITY,
+        async_handle_update_activity,
+        schema=vol.Schema(
+            {
+                vol.Required("activity_id"): vol.Coerce(str),
+                vol.Optional("sport_type"): vol.In(_VALID_SPORT_TYPES),
+                vol.Optional("name"): str,
+                vol.Optional("description"): str,
+                vol.Optional("gear_id"): str,
+                vol.Optional("trainer"): bool,
+                vol.Optional("commute"): bool,
+                vol.Optional("hide_from_home"): bool,
+                vol.Optional("private_note"): str,
+            }
+        ),
+    )
+
+    async def async_handle_get_activity_route(call: ServiceCall) -> ServiceResponse:
+        """Handle the get_activity_route service call."""
+        activity_id = call.data["activity_id"]
+
+        target_activity = None
+        for coord in _loaded_coordinators(hass):
+            current_data = coord.data or {}
+            for activity in current_data.get("activities") or []:
+                if str(activity.get(CONF_SENSOR_ID)) == str(activity_id):
+                    target_activity = activity
+                    break
+            if target_activity:
+                break
+
+        if target_activity is None:
+            raise ServiceValidationError(
+                "Activity not found in any tracked athlete's recent activities. "
+                "Trigger a refresh first or check the activity ID."
+            )
+
+        encoded_polyline = target_activity.get(CONF_ATTR_POLYLINE)
+        if not encoded_polyline:
+            raise ServiceValidationError(
+                f"Activity {activity_id} has no route/polyline data available."
+            )
+
+        decoded = decode_polyline(encoded_polyline)
+
+        return {"route": [{"lat": lat, "lon": lon} for lat, lon in decoded]}
+
+    hass.services.async_register(
+        DOMAIN,
+        SERVICE_GET_ACTIVITY_ROUTE,
+        async_handle_get_activity_route,
+        schema=vol.Schema({vol.Required("activity_id"): vol.Coerce(str)}),
+        supports_response=SupportsResponse.ONLY,
+    )
+
+
 async def async_setup(
     hass: HomeAssistant, config: dict
-):  # pylint: disable=unused-argument
+) -> bool:  # pylint: disable=unused-argument
     """Set up the Strava component."""
+    # Registered here, not per entry, so that automations can always find the
+    # actions while an entry is starting, reloading or retrying its setup.
+    _async_register_services(hass)
     return True
 
 
@@ -447,108 +560,6 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry):
     await renew_webhook_subscription(hass, entry)
 
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
-
-    # Register the update_activity service once per domain (not per entry)
-    if not hass.services.has_service(DOMAIN, SERVICE_UPDATE_ACTIVITY):
-
-        async def async_handle_update_activity(call: ServiceCall) -> None:
-            """Handle the update_activity service call."""
-            activity_id = call.data["activity_id"]
-
-            fields = {}
-            for key in (
-                "sport_type",
-                "name",
-                "description",
-                "gear_id",
-                "trainer",
-                "commute",
-                "hide_from_home",
-                "private_note",
-            ):
-                if key in call.data:
-                    fields[key] = call.data[key]
-
-            # Find the coordinator that owns this activity
-            target_coordinator = None
-            for coord in hass.data[DOMAIN].values():
-                current_data = coord.data or {}
-                for activity in current_data.get("activities") or []:
-                    if str(activity.get("id")) == str(activity_id):
-                        target_coordinator = coord
-                        break
-                if target_coordinator:
-                    break
-
-            if target_coordinator is None:
-                raise ServiceValidationError(
-                    "Activity not found in any tracked athlete's recent activities. "
-                    "Trigger a refresh first or check the activity ID."
-                )
-
-            await target_coordinator.async_update_activity(activity_id, **fields)
-
-        _VALID_SPORT_TYPES = [t for t in SUPPORTED_ACTIVITY_TYPES if t != "Other"]
-
-        hass.services.async_register(
-            DOMAIN,
-            SERVICE_UPDATE_ACTIVITY,
-            async_handle_update_activity,
-            schema=vol.Schema(
-                {
-                    vol.Required("activity_id"): vol.Coerce(str),
-                    vol.Optional("sport_type"): vol.In(_VALID_SPORT_TYPES),
-                    vol.Optional("name"): str,
-                    vol.Optional("description"): str,
-                    vol.Optional("gear_id"): str,
-                    vol.Optional("trainer"): bool,
-                    vol.Optional("commute"): bool,
-                    vol.Optional("hide_from_home"): bool,
-                    vol.Optional("private_note"): str,
-                }
-            ),
-        )
-
-    # Register the get_activity_route service once per domain (not per entry)
-    if not hass.services.has_service(DOMAIN, SERVICE_GET_ACTIVITY_ROUTE):
-
-        async def async_handle_get_activity_route(call: ServiceCall) -> ServiceResponse:
-            """Handle the get_activity_route service call."""
-            activity_id = call.data["activity_id"]
-
-            target_activity = None
-            for coord in hass.data[DOMAIN].values():
-                current_data = coord.data or {}
-                for activity in current_data.get("activities") or []:
-                    if str(activity.get(CONF_SENSOR_ID)) == str(activity_id):
-                        target_activity = activity
-                        break
-                if target_activity:
-                    break
-
-            if target_activity is None:
-                raise ServiceValidationError(
-                    "Activity not found in any tracked athlete's recent activities. "
-                    "Trigger a refresh first or check the activity ID."
-                )
-
-            encoded_polyline = target_activity.get(CONF_ATTR_POLYLINE)
-            if not encoded_polyline:
-                raise ServiceValidationError(
-                    f"Activity {activity_id} has no route/polyline data available."
-                )
-
-            decoded = decode_polyline(encoded_polyline)
-
-            return {"route": [{"lat": lat, "lon": lon} for lat, lon in decoded]}
-
-        hass.services.async_register(
-            DOMAIN,
-            SERVICE_GET_ACTIVITY_ROUTE,
-            async_handle_get_activity_route,
-            schema=vol.Schema({vol.Required("activity_id"): vol.Coerce(str)}),
-            supports_response=SupportsResponse.ONLY,
-        )
 
     # Register update listener for options changes
     entry.async_on_unload(entry.add_update_listener(async_reload_entry))
@@ -590,11 +601,6 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry):
                     )
 
         hass.data[DOMAIN].pop(entry.entry_id)
-
-        # Remove the services if no more entries remain
-        if not hass.data[DOMAIN]:
-            hass.services.async_remove(DOMAIN, SERVICE_UPDATE_ACTIVITY)
-            hass.services.async_remove(DOMAIN, SERVICE_GET_ACTIVITY_ROUTE)
 
     return unload_ok
 

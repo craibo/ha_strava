@@ -8,7 +8,11 @@ from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryAuthFailed, ServiceValidationError
 from homeassistant.helpers.update_coordinator import UpdateFailed
 
-from custom_components.ha_strava import async_setup_entry, async_unload_entry
+from custom_components.ha_strava import (
+    async_setup,
+    async_setup_entry,
+    async_unload_entry,
+)
 from custom_components.ha_strava.const import (
     CONF_ATTR_SPORT_TYPE,
     CONF_SENSOR_ACTIVITY_TYPE,
@@ -624,6 +628,7 @@ class TestUpdateActivityService:
                         "async_forward_entry_setups",
                         new_callable=AsyncMock,
                     ):
+                        await async_setup(hass, {})
                         result = await async_setup_entry(hass, mock_config_entry)
                         assert result is True
 
@@ -658,6 +663,7 @@ class TestUpdateActivityService:
                         "async_forward_entry_setups",
                         new_callable=AsyncMock,
                     ):
+                        await async_setup(hass, {})
                         await async_setup_entry(hass, entry1)
                         await async_setup_entry(hass, entry2)
 
@@ -687,6 +693,7 @@ class TestUpdateActivityService:
                         "async_forward_entry_setups",
                         new_callable=AsyncMock,
                     ):
+                        await async_setup(hass, {})
                         await async_setup_entry(hass, mock_config_entry)
 
         await hass.services.async_call(
@@ -724,6 +731,7 @@ class TestUpdateActivityService:
                         "async_forward_entry_setups",
                         new_callable=AsyncMock,
                     ):
+                        await async_setup(hass, {})
                         await async_setup_entry(hass, mock_config_entry)
 
         with pytest.raises(ServiceValidationError):
@@ -760,6 +768,7 @@ class TestUpdateActivityService:
                         "async_forward_entry_setups",
                         new_callable=AsyncMock,
                     ):
+                        await async_setup(hass, {})
                         await async_setup_entry(hass, mock_config_entry)
 
         await hass.services.async_call(
@@ -795,6 +804,7 @@ class TestUpdateActivityService:
                         "async_forward_entry_setups",
                         new_callable=AsyncMock,
                     ):
+                        await async_setup(hass, {})
                         await async_setup_entry(hass, mock_config_entry)
 
         with pytest.raises(Exception):  # voluptuous.Invalid
@@ -829,6 +839,7 @@ class TestUpdateActivityService:
                         "async_forward_entry_setups",
                         new_callable=AsyncMock,
                     ):
+                        await async_setup(hass, {})
                         await async_setup_entry(hass, mock_config_entry)
 
         with pytest.raises(Exception):  # voluptuous.Invalid
@@ -863,6 +874,7 @@ class TestUpdateActivityService:
                         "async_forward_entry_setups",
                         new_callable=AsyncMock,
                     ):
+                        await async_setup(hass, {})
                         await async_setup_entry(hass, mock_config_entry)
 
         with pytest.raises(Exception):  # voluptuous.Invalid
@@ -876,10 +888,10 @@ class TestUpdateActivityService:
         mock_coordinator.async_update_activity.assert_not_called()
 
     @pytest.mark.asyncio
-    async def test_service_removed_on_last_entry_unload(
+    async def test_service_kept_on_last_entry_unload(
         self, hass, mock_config_entry, mock_coordinator, aioresponses_mock
     ):
-        """Test that the service is removed when the last config entry is unloaded."""
+        """Test that the service stays when the last config entry is unloaded."""
         mock_coordinator.async_update_activity = AsyncMock()
         mock_coordinator.data = {"activities": []}
 
@@ -897,6 +909,7 @@ class TestUpdateActivityService:
                         "async_forward_entry_setups",
                         new_callable=AsyncMock,
                     ):
+                        await async_setup(hass, {})
                         await async_setup_entry(hass, mock_config_entry)
 
         assert hass.services.has_service(DOMAIN, SERVICE_UPDATE_ACTIVITY)
@@ -904,7 +917,8 @@ class TestUpdateActivityService:
         result = await async_unload_entry(hass, mock_config_entry)
         assert result is True
 
-        assert not hass.services.has_service(DOMAIN, SERVICE_UPDATE_ACTIVITY)
+        # The action stays, so automations do not see it as unknown during a reload
+        assert hass.services.has_service(DOMAIN, SERVICE_UPDATE_ACTIVITY)
 
 
 class TestOAuthScopeConstant:

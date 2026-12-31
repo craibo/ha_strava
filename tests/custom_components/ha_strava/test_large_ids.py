@@ -14,7 +14,11 @@ import pytest
 from homeassistant.core import HomeAssistant
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
-from custom_components.ha_strava import StravaWebhookView, async_setup_entry
+from custom_components.ha_strava import (
+    StravaWebhookView,
+    async_setup,
+    async_setup_entry,
+)
 from custom_components.ha_strava.const import (
     CONF_ATTR_ACTIVITY_ID,
     CONF_ATTR_ACTIVITY_URL,
@@ -218,6 +222,7 @@ class TestLargeIdService:
                         "async_forward_entry_setups",
                         new_callable=AsyncMock,
                     ):
+                        await async_setup(hass, {})
                         await async_setup_entry(hass, mock_config_entry)
 
         result = await hass.services.async_call(
