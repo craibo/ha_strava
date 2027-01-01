@@ -11,7 +11,10 @@ from zoneinfo import ZoneInfo
 import aiohttp
 from homeassistant.const import CONF_CLIENT_ID, CONF_CLIENT_SECRET
 from homeassistant.core import CALLBACK_TYPE, callback
-from homeassistant.exceptions import ConfigEntryAuthFailed
+from homeassistant.exceptions import (
+    ConfigEntryAuthFailed,
+    OAuth2TokenRequestReauthError,
+)
 from homeassistant.helpers import config_entry_oauth2_flow
 from homeassistant.helpers.event import async_track_point_in_time
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
@@ -68,6 +71,7 @@ from .const import (
     CONF_SENSOR_PR_COUNT,
     CONF_SENSOR_TITLE,
     CONF_SENSOR_TROPHIES,
+    CONF_UPDATE_RETRY_SECONDS,
     CONFIG_IMG_SIZE,
     DOMAIN,
     GEAR_SORT_RECENT,
@@ -113,6 +117,8 @@ class StravaDataUpdateCoordinator(DataUpdateCoordinator):
             ),
         )
         self.image_updates = {}
+        # Token known to the update listener, set once the entry is loaded
+        self.last_token: dict | None = None
         # gear_id -> start_date of the newest activity using it (see _record_gear_last_used)
         self._gear_last_used: dict[str, str] = {}
         super().__init__(
@@ -147,7 +153,18 @@ class StravaDataUpdateCoordinator(DataUpdateCoordinator):
                 "images": images,
                 "gear": gear,
             }
-        except aiohttp.ClientError as err:
+        except (aiohttp.ClientError, TimeoutError, UpdateFailed) as err:
+            # Nothing polls, so without a retry the data would stay old until the next
+            # webhook. Home Assistant itself retries when this fails during setup, and
+            # a rejected refresh token needs the user to sign in again.
+            if self.data is not None and not isinstance(
+                err, OAuth2TokenRequestReauthError
+            ):
+                self._schedule_week_rollover_refresh(
+                    int(dt.now(timezone.utc).timestamp()) + CONF_UPDATE_RETRY_SECONDS
+                )
+            if not isinstance(err, aiohttp.ClientError):
+                raise
             _LOGGER.error(f"Error communicating with API: {err}")
             raise UpdateFailed(f"Error communicating with API: {err}") from err
 
@@ -328,9 +345,13 @@ class StravaDataUpdateCoordinator(DataUpdateCoordinator):
         Webhooks only fire for new activities, so without this the weekly totals
         would keep last week's values until the next upload. A fixed point in time
         is used (not update_interval) because the coordinator re-arms interval
-        timers relative to "now" whenever data is set manually.
+        timers relative to "now" whenever data is set manually. After a failed update
+        the same timer is used for the retry, which then sets the week end again.
         """
         self._cancel_week_rollover_refresh()
+        if self._shutdown_requested:
+            # The entry was unloaded while an update was still running
+            return
 
         @callback
         def _refresh_on_week_end(_now: dt) -> None:

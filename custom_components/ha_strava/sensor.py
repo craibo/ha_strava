@@ -7,6 +7,7 @@ from homeassistant.components.sensor import (
     SensorEntity,
     SensorStateClass,
 )
+from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import (
     UnitOfEnergy,
     UnitOfLength,
@@ -14,6 +15,7 @@ from homeassistant.const import (
     UnitOfSpeed,
     UnitOfTime,
 )
+from homeassistant.core import callback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 from homeassistant.util.unit_conversion import DistanceConverter, SpeedConverter
 from homeassistant.util.unit_system import METRIC_SYSTEM
@@ -280,29 +282,45 @@ async def async_setup_entry(hass, config_entry, async_add_entities):
             )
         )
 
+    async_add_entities(entries)
+
     # Create gear sensors if enabled
-    if gear_enabled:
-        gear_data = coordinator.data.get("gear") if coordinator.data else []
-        for gear_item in gear_data:
+    if not gear_enabled:
+        return
+
+    known_gear_ids: set[str] = set()
+
+    @callback
+    def _add_new_gear() -> None:
+        """Add sensors for gear that has none yet."""
+        # The platform is already gone when an update ends during an unload
+        if config_entry.state is ConfigEntryState.UNLOAD_IN_PROGRESS:
+            return
+        gear_entries = []
+        for gear_item in (coordinator.data or {}).get("gear") or []:
             gear_id = str(gear_item.get("id", ""))
-            if not gear_id:
+            if not gear_id or gear_id in known_gear_ids:
                 continue
-            entries.append(
+            known_gear_ids.add(gear_id)
+            gear_entries.append(
                 StravaGearNameSensor(
                     coordinator,
                     gear_id=gear_id,
                     athlete_id=athlete_id,
                 )
             )
-            entries.append(
+            gear_entries.append(
                 StravaGearDistanceSensor(
                     coordinator,
                     gear_id=gear_id,
                     athlete_id=athlete_id,
                 )
             )
+        if gear_entries:
+            async_add_entities(gear_entries)
 
-    async_add_entities(entries)
+    _add_new_gear()
+    config_entry.async_on_unload(coordinator.async_add_listener(_add_new_gear))
 
 
 class StravaSummaryStatsSensor(CoordinatorEntity, SensorEntity):
