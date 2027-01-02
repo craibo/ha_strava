@@ -4,13 +4,14 @@ import logging
 from typing import Any
 
 from homeassistant.components.button import ButtonEntity
-from homeassistant.config_entries import ConfigEntry
-from homeassistant.core import HomeAssistant
+from homeassistant.config_entries import ConfigEntry, ConfigEntryState
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.entity import EntityCategory
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .const import (
+    CONF_ACTIVITY_TYPES_TO_TRACK,
     CONF_ATTR_SPORT_TYPE,
     CONF_NUM_RECENT_ACTIVITIES,
     CONF_NUM_RECENT_ACTIVITIES_DEFAULT,
@@ -37,49 +38,61 @@ async def async_setup_entry(
     athlete_id = entry.unique_id
     athlete_name = get_athlete_name_from_title(entry.title)
 
-    buttons: list[ButtonEntity] = []
-
-    activities = (coordinator.data or {}).get("activities") or []
-
     # Get number of recent activities from config, default to 1
     num_recent_activities = entry.options.get(
         CONF_NUM_RECENT_ACTIVITIES, CONF_NUM_RECENT_ACTIVITIES_DEFAULT
     )
 
-    per_type_added: set[str] = set()
-    for activity in activities:
-        sport_type = activity.get(CONF_ATTR_SPORT_TYPE)
-        activity_id = activity.get(CONF_SENSOR_ID)
-        if not sport_type or activity_id is None:
-            continue
-
-        normalized_type = normalize_activity_type(sport_type)
-        if normalized_type in per_type_added:
-            continue
-
-        per_type_added.add(normalized_type)
-        buttons.append(
-            StravaActivityRefreshButton(
-                coordinator=coordinator,
-                athlete_id=athlete_id,
-                athlete_name=athlete_name,
-                activity_type=sport_type,
-            )
-        )
-
     # Only create buttons for the configured number of recent activities
-    for index in range(num_recent_activities):
-        buttons.append(
-            StravaRecentActivityRefreshButton(
-                coordinator=coordinator,
-                athlete_id=athlete_id,
-                athlete_name=athlete_name,
-                activity_index=index,
-            )
+    buttons: list[ButtonEntity] = [
+        StravaRecentActivityRefreshButton(
+            coordinator=coordinator,
+            athlete_id=athlete_id,
+            athlete_name=athlete_name,
+            activity_index=index,
         )
-
+        for index in range(num_recent_activities)
+    ]
     if buttons:
         async_add_entities(buttons)
+
+    # Updating a single activity can put a type into the data that is not tracked
+    tracked_types = entry.options.get(
+        CONF_ACTIVITY_TYPES_TO_TRACK, entry.data.get(CONF_ACTIVITY_TYPES_TO_TRACK, [])
+    )
+    per_type_added: set[str] = set()
+
+    @callback
+    def _add_new_types() -> None:
+        """Add a button for each activity type that has none yet."""
+        # The platform is already gone when an update ends during an unload
+        if entry.state is ConfigEntryState.UNLOAD_IN_PROGRESS:
+            return
+        type_buttons: list[ButtonEntity] = []
+        for activity in (coordinator.data or {}).get("activities") or []:
+            sport_type = activity.get(CONF_ATTR_SPORT_TYPE)
+            activity_id = activity.get(CONF_SENSOR_ID)
+            if sport_type not in tracked_types or activity_id is None:
+                continue
+
+            normalized_type = normalize_activity_type(sport_type)
+            if normalized_type in per_type_added:
+                continue
+
+            per_type_added.add(normalized_type)
+            type_buttons.append(
+                StravaActivityRefreshButton(
+                    coordinator=coordinator,
+                    athlete_id=athlete_id,
+                    athlete_name=athlete_name,
+                    activity_type=sport_type,
+                )
+            )
+        if type_buttons:
+            async_add_entities(type_buttons)
+
+    _add_new_types()
+    entry.async_on_unload(coordinator.async_add_listener(_add_new_types))
 
 
 class StravaActivityRefreshButton(CoordinatorEntity, ButtonEntity):

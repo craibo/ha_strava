@@ -680,7 +680,7 @@ class TestUpdateListenerRegistration:
         ) as mock_reload:
             with patch(
                 "custom_components.ha_strava.StravaDataUpdateCoordinator",
-                return_value=mock_coordinator,
+                side_effect=[mock_coordinator, AsyncMock()],
             ):
                 with patch(
                     "custom_components.ha_strava.renew_webhook_subscription",

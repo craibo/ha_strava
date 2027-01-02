@@ -562,6 +562,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry):
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
 
     # Register update listener for options changes
+    coordinator.last_token = entry.data.get("token")
     entry.async_on_unload(entry.add_update_listener(async_reload_entry))
 
     return True
@@ -606,5 +607,12 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry):
 
 
 async def async_reload_entry(hass: HomeAssistant, entry: ConfigEntry):
-    """Reload the config entry when options are updated."""
+    """Reload the config entry when it is changed, unless only the token is new."""
+    coordinator = hass.data.get(DOMAIN, {}).get(entry.entry_id)
+    token = entry.data.get("token")
+    if coordinator is not None and coordinator.last_token != token:
+        # The OAuth2 session stored a refreshed token. Reloading now would make all
+        # entities unavailable in the middle of an update.
+        coordinator.last_token = token
+        return
     await hass.config_entries.async_reload(entry.entry_id)
