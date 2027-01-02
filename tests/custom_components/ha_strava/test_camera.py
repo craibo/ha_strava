@@ -55,7 +55,7 @@ class TestStravaCamera:
         coordinator = MagicMock()
         hass.data[DOMAIN] = {config_entry.entry_id: coordinator}
 
-        async_add_entities_mock = AsyncMock()
+        async_add_entities_mock = MagicMock()
         await async_setup_entry(hass, config_entry, async_add_entities_mock)
 
         # Verify no entities were added
@@ -80,7 +80,7 @@ class TestStravaCamera:
         coordinator = MagicMock()
         hass.data[DOMAIN] = {config_entry.entry_id: coordinator}
 
-        async_add_entities_mock = AsyncMock()
+        async_add_entities_mock = MagicMock()
         await async_setup_entry(hass, config_entry, async_add_entities_mock)
 
         # Verify no entities were added
@@ -102,7 +102,7 @@ class TestStravaCamera:
         coordinator = MagicMock()
         hass.data[DOMAIN] = {config_entry.entry_id: coordinator}
 
-        async_add_entities_mock = AsyncMock()
+        async_add_entities_mock = MagicMock()
         await async_setup_entry(hass, config_entry, async_add_entities_mock)
 
         # Verify no entities were added
@@ -132,7 +132,7 @@ class TestStravaCamera:
         coordinator.entry = config_entry
         hass.data[DOMAIN] = {config_entry.entry_id: coordinator}
 
-        async_add_entities_mock = AsyncMock()
+        async_add_entities_mock = MagicMock()
 
         with patch(
             "custom_components.ha_strava.camera.async_track_time_interval"
@@ -173,7 +173,7 @@ class TestStravaCamera:
         coordinator.entry = config_entry
         hass.data[DOMAIN] = {config_entry.entry_id: coordinator}
 
-        async_add_entities_mock = AsyncMock()
+        async_add_entities_mock = MagicMock()
 
         with patch(
             "custom_components.ha_strava.camera.async_track_time_interval"
@@ -209,7 +209,7 @@ class TestStravaCamera:
         coordinator = MagicMock()
         hass.data[DOMAIN] = {config_entry.entry_id: coordinator}
 
-        async_add_entities_mock = AsyncMock()
+        async_add_entities_mock = MagicMock()
         await async_setup_entry(hass, config_entry, async_add_entities_mock)
 
         # Verify no entities were added (options False takes priority)
@@ -729,6 +729,8 @@ class TestStravaCamera:
 
         camera.hass.async_create_task.assert_called_once()
         camera.async_write_ha_state.assert_called_once()
+        # The mocked hass never runs the coroutine, so close it
+        camera.hass.async_create_task.call_args[0][0].close()
 
     @pytest.mark.asyncio
     async def test_migrate_from_pickle_handles_read_error(

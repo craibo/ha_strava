@@ -184,7 +184,7 @@ async def renew_webhook_subscription(
 
     callback_url = f"{ha_host}/api/strava/webhook"
     normalized_callback_url = _normalize_callback_url(callback_url)
-    websession = async_get_clientsession(hass, verify_ssl=False)
+    websession = async_get_clientsession(hass)
 
     try:
         async with websession.get(url=callback_url) as response:

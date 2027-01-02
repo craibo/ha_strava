@@ -1,6 +1,6 @@
 """Test sensor platform for ha_strava."""
 
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import MagicMock, patch
 
 import pytest
 from homeassistant.components.sensor import SensorDeviceClass
@@ -1107,7 +1107,7 @@ class TestSensorPlatform:
         # Setup hass.data with coordinator
         hass.data[DOMAIN] = {mock_config_entry.entry_id: coordinator}
 
-        async_add_entities_mock = AsyncMock()
+        async_add_entities_mock = MagicMock()
 
         with patch(
             "custom_components.ha_strava.sensor.StravaDataUpdateCoordinator",
@@ -1183,7 +1183,7 @@ class TestSensorPlatform:
             "custom_components.ha_strava.sensor.StravaDataUpdateCoordinator",
             return_value=coordinator,
         ):
-            await async_setup_entry(hass, config_entry, AsyncMock())
+            await async_setup_entry(hass, config_entry, MagicMock())
             # Function doesn't return a value, just completes successfully
 
     @pytest.mark.asyncio
@@ -1204,7 +1204,7 @@ class TestSensorPlatform:
             "custom_components.ha_strava.sensor.StravaDataUpdateCoordinator",
             return_value=coordinator,
         ):
-            await async_setup_entry(hass, mock_config_entry_all_activities, AsyncMock())
+            await async_setup_entry(hass, mock_config_entry_all_activities, MagicMock())
             # Function doesn't return a value, just completes successfully
 
     @pytest.mark.asyncio
@@ -1216,13 +1216,12 @@ class TestSensorPlatform:
         hass.data[DOMAIN] = {mock_config_entry.entry_id: coordinator}
 
         # Mock async_add_entities to raise an exception
-        async_add_entities_mock = AsyncMock(side_effect=Exception("Test error"))
+        async_add_entities_mock = MagicMock(side_effect=Exception("Test error"))
 
-        # The function doesn't handle exceptions from async_add_entities, so it should complete
-        # but the exception will be raised when async_add_entities is called
-        await async_setup_entry(hass, mock_config_entry, async_add_entities_mock)
+        # The function doesn't handle exceptions from async_add_entities, so they reach the caller
+        with pytest.raises(Exception, match="Test error"):
+            await async_setup_entry(hass, mock_config_entry, async_add_entities_mock)
 
-        # Verify that async_add_entities was called (which would raise the exception in real usage)
         async_add_entities_mock.assert_called_once()
 
     @pytest.mark.asyncio
@@ -1238,7 +1237,7 @@ class TestSensorPlatform:
 
         # Don't set up coordinator in hass.data to trigger KeyError
         with pytest.raises(KeyError):
-            await async_setup_entry(hass, config_entry, AsyncMock())
+            await async_setup_entry(hass, config_entry, MagicMock())
 
     @pytest.mark.asyncio
     async def test_async_setup_entry_invalid_activity_types(self, hass: HomeAssistant):
@@ -1258,7 +1257,7 @@ class TestSensorPlatform:
         coordinator = MagicMock()
         hass.data[DOMAIN] = {config_entry.entry_id: coordinator}
 
-        await async_setup_entry(hass, config_entry, AsyncMock())
+        await async_setup_entry(hass, config_entry, MagicMock())
         # Function doesn't return a value, just completes successfully
 
     @pytest.mark.asyncio
@@ -1279,7 +1278,7 @@ class TestSensorPlatform:
         coordinator = MagicMock()
         hass.data[DOMAIN] = {config_entry.entry_id: coordinator}
 
-        async_add_entities_mock = AsyncMock()
+        async_add_entities_mock = MagicMock()
         await async_setup_entry(hass, config_entry, async_add_entities_mock)
 
         # Verify entities were added (should only have summary stats and recent activity sensors)
@@ -1320,7 +1319,7 @@ class TestSensorPlatform:
 
         # This should raise a TypeError because None is not iterable
         with pytest.raises(TypeError, match="'NoneType' object is not iterable"):
-            await async_setup_entry(hass, config_entry, AsyncMock())
+            await async_setup_entry(hass, config_entry, MagicMock())
 
 
 class TestStravaActivityGearSensor:
@@ -1509,7 +1508,7 @@ class TestStravaActivityGearSensor:
         coordinator = MagicMock()
         hass.data[DOMAIN] = {config_entry.entry_id: coordinator}
 
-        async_add_entities_mock = AsyncMock()
+        async_add_entities_mock = MagicMock()
         await async_setup_entry(hass, config_entry, async_add_entities_mock)
 
         # Verify entities were added (should only have summary stats and recent activity sensors)
@@ -1550,7 +1549,7 @@ class TestStravaActivityGearSensor:
         coordinator = MagicMock()
         hass.data[DOMAIN] = {config_entry.entry_id: coordinator}
 
-        async_add_entities_mock = AsyncMock()
+        async_add_entities_mock = MagicMock()
         await async_setup_entry(hass, config_entry, async_add_entities_mock)
 
         # Verify entities were added
