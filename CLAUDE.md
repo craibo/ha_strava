@@ -111,6 +111,8 @@ async def test_example(hass, mock_config_entry):
 
 Test file layout mirrors source: `tests/custom_components/ha_strava/test_<module>.py`. Mock API responses at the `OAuth2Session` boundary, not at the HTTP layer.
 
+**Temporary pin:** `requirements_test.txt` holds `habluetooth<10`, because 10.x removed `habluetooth.util.recover_adapter`, which `pytest-homeassistant-custom-component` still patches, so every test errors at setup. Remove the pin and this note once the full suite passes in a fresh environment without the pin and with `habluetooth` 10 or later installed.
+
 ## Strava API Constraints
 
 - Rate limits: 100 requests/15 min, 1000 requests/day — coordinator caches aggressively and retries with exponential backoff (max 3 attempts)

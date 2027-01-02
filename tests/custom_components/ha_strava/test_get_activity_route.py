@@ -5,7 +5,11 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 from homeassistant.exceptions import ServiceValidationError
 
-from custom_components.ha_strava import async_setup_entry, async_unload_entry
+from custom_components.ha_strava import (
+    async_setup,
+    async_setup_entry,
+    async_unload_entry,
+)
 from custom_components.ha_strava.const import (
     CONF_ATTR_POLYLINE,
     CONF_SENSOR_ID,
@@ -60,6 +64,7 @@ class TestGetActivityRouteService:
                         "async_forward_entry_setups",
                         new_callable=AsyncMock,
                     ):
+                        assert await async_setup(hass, {}) is True
                         result = await async_setup_entry(hass, mock_config_entry)
                         assert result is True
 
@@ -94,6 +99,7 @@ class TestGetActivityRouteService:
                         "async_forward_entry_setups",
                         new_callable=AsyncMock,
                     ):
+                        await async_setup(hass, {})
                         await async_setup_entry(hass, entry1)
                         await async_setup_entry(hass, entry2)
 
@@ -124,6 +130,7 @@ class TestGetActivityRouteService:
                         "async_forward_entry_setups",
                         new_callable=AsyncMock,
                     ):
+                        await async_setup(hass, {})
                         await async_setup_entry(hass, mock_config_entry)
 
         result = await hass.services.async_call(
@@ -159,6 +166,7 @@ class TestGetActivityRouteService:
                         "async_forward_entry_setups",
                         new_callable=AsyncMock,
                     ):
+                        await async_setup(hass, {})
                         await async_setup_entry(hass, mock_config_entry)
 
         with pytest.raises(ServiceValidationError):
@@ -193,6 +201,7 @@ class TestGetActivityRouteService:
                         "async_forward_entry_setups",
                         new_callable=AsyncMock,
                     ):
+                        await async_setup(hass, {})
                         await async_setup_entry(hass, mock_config_entry)
 
         with pytest.raises(ServiceValidationError):
@@ -227,6 +236,7 @@ class TestGetActivityRouteService:
                         "async_forward_entry_setups",
                         new_callable=AsyncMock,
                     ):
+                        await async_setup(hass, {})
                         await async_setup_entry(hass, mock_config_entry)
 
         with pytest.raises(ServiceValidationError):
@@ -259,6 +269,7 @@ class TestGetActivityRouteService:
                         "async_forward_entry_setups",
                         new_callable=AsyncMock,
                     ):
+                        await async_setup(hass, {})
                         await async_setup_entry(hass, mock_config_entry)
 
         with pytest.raises(Exception):  # voluptuous.Invalid
@@ -271,10 +282,10 @@ class TestGetActivityRouteService:
             )
 
     @pytest.mark.asyncio
-    async def test_service_removed_on_last_entry_unload(
+    async def test_service_kept_on_last_entry_unload(
         self, hass, mock_config_entry, mock_coordinator
     ):
-        """Test that the service is removed when the last config entry is unloaded."""
+        """Test that the service stays when the last config entry is unloaded."""
         mock_coordinator.data = {"activities": []}
 
         with patch(
@@ -291,6 +302,7 @@ class TestGetActivityRouteService:
                         "async_forward_entry_setups",
                         new_callable=AsyncMock,
                     ):
+                        await async_setup(hass, {})
                         await async_setup_entry(hass, mock_config_entry)
 
         assert hass.services.has_service(DOMAIN, SERVICE_GET_ACTIVITY_ROUTE)
@@ -298,4 +310,5 @@ class TestGetActivityRouteService:
         result = await async_unload_entry(hass, mock_config_entry)
         assert result is True
 
-        assert not hass.services.has_service(DOMAIN, SERVICE_GET_ACTIVITY_ROUTE)
+        # The action stays, so automations do not see it as unknown during a reload
+        assert hass.services.has_service(DOMAIN, SERVICE_GET_ACTIVITY_ROUTE)
