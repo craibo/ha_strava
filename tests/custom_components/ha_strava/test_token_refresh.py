@@ -29,7 +29,8 @@ from custom_components.ha_strava.const import (
     CONF_ATTR_SPORT_TYPE,
     CONF_GEAR_ENABLED,
     CONF_NUM_RECENT_ACTIVITIES,
-    CONF_UPDATE_RETRY_SECONDS,
+    CONF_UPDATE_RETRY_BASE_SECONDS,
+    CONF_UPDATE_RETRY_MAX_ATTEMPTS,
     DOMAIN,
     OAUTH2_TOKEN,
     WEBHOOK_SUBSCRIPTION_URL,
@@ -261,12 +262,81 @@ async def test_failed_refresh_is_retried(
     assert not coordinator.last_update_success
     assert _has_sensor(hass, "Morning Run")
 
-    freezer.tick(timedelta(seconds=CONF_UPDATE_RETRY_SECONDS + 1))
+    freezer.tick(timedelta(seconds=CONF_UPDATE_RETRY_BASE_SECONDS + 1))
     async_fire_time_changed(hass)
     await hass.async_block_till_done()
     assert hass.data[DOMAIN][entry.entry_id] is coordinator
     assert coordinator.last_update_success
     assert _has_sensor(hass, "Evening Run")
+
+
+async def _advance(hass: HomeAssistant, freezer, seconds: float) -> None:
+    """Move the clock forward and run the timers that are due."""
+    freezer.tick(timedelta(seconds=seconds))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+
+async def test_retries_back_off_and_stop_after_the_limit(
+    hass: HomeAssistant, entry, freezer
+) -> None:
+    """Each retry waits twice as long, and there are at most ten of them."""
+    coordinator = hass.data[DOMAIN][entry.entry_id]
+    assert CONF_UPDATE_RETRY_MAX_ATTEMPTS == 10
+    with patch.object(
+        coordinator, "_fetch_summary_stats", side_effect=ClientError("offline")
+    ) as fetch:
+        await coordinator.async_refresh()
+        for attempt in range(CONF_UPDATE_RETRY_MAX_ATTEMPTS):
+            delay = CONF_UPDATE_RETRY_BASE_SECONDS * 2**attempt
+            await _advance(hass, freezer, delay - 2)
+            assert fetch.call_count == attempt + 1
+            await _advance(hass, freezer, 3)
+            assert fetch.call_count == attempt + 2
+
+        calls = fetch.call_count
+        await _advance(hass, freezer, timedelta(days=2).total_seconds())
+        assert fetch.call_count == calls
+
+        # The weekly reset still runs after the retries are used up
+        await _advance(hass, freezer, timedelta(days=7).total_seconds())
+        assert fetch.call_count == calls + 1
+
+
+async def test_success_starts_the_backoff_again(
+    hass: HomeAssistant, entry, freezer
+) -> None:
+    """After a good update the next failure is retried after the shortest delay."""
+    coordinator = hass.data[DOMAIN][entry.entry_id]
+    with patch.object(
+        coordinator, "_fetch_summary_stats", side_effect=ClientError("offline")
+    ):
+        await coordinator.async_refresh()
+        await _advance(hass, freezer, CONF_UPDATE_RETRY_BASE_SECONDS + 1)
+    await coordinator.async_refresh()
+    assert coordinator.last_update_success
+
+    with patch.object(
+        coordinator, "_fetch_summary_stats", side_effect=ClientError("offline")
+    ) as fetch:
+        await coordinator.async_refresh()
+        await _advance(hass, freezer, CONF_UPDATE_RETRY_BASE_SECONDS + 1)
+        assert fetch.call_count == 2
+
+
+async def test_failure_while_a_retry_waits_does_not_postpone_it(
+    hass: HomeAssistant, entry, freezer
+) -> None:
+    """A webhook that also fails neither uses up a retry nor restarts the wait."""
+    coordinator = hass.data[DOMAIN][entry.entry_id]
+    with patch.object(
+        coordinator, "_fetch_summary_stats", side_effect=ClientError("offline")
+    ) as fetch:
+        await coordinator.async_refresh()
+        freezer.tick(timedelta(seconds=CONF_UPDATE_RETRY_BASE_SECONDS - 10))
+        await coordinator.async_refresh()
+        await _advance(hass, freezer, 11)
+        assert fetch.call_count == 3
 
 
 async def test_rejected_refresh_token_is_not_retried(
@@ -277,15 +347,12 @@ async def test_rejected_refresh_token_is_not_retried(
     error = OAuth2TokenRequestReauthError(
         domain=DOMAIN, request_info=Mock(), history=(), status=400
     )
-    with (
-        patch.object(
-            coordinator.oauth_session, "async_ensure_token_valid", side_effect=error
-        ),
-        patch.object(coordinator, "_schedule_week_rollover_refresh") as schedule,
+    with patch.object(
+        coordinator.oauth_session, "async_ensure_token_valid", side_effect=error
     ):
         await coordinator.async_refresh()
     assert not coordinator.last_update_success
-    schedule.assert_not_called()
+    assert coordinator._retry_unsub is None  # pylint: disable=protected-access
 
 
 async def test_update_that_ends_after_unload_sets_no_timer(
@@ -303,6 +370,7 @@ async def test_update_that_ends_after_unload_sets_no_timer(
     ):
         await coordinator.async_refresh()
     assert coordinator._week_rollover_unsub is None  # pylint: disable=protected-access
+    assert coordinator._retry_unsub is None  # pylint: disable=protected-access
 
 
 async def test_update_that_ends_during_unload_adds_no_entities(
