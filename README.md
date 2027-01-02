@@ -80,6 +80,16 @@ To use the Strava Home Assistant integration, your Home Assistant Instance must 
 
 _If you use **Nabu Casa** then do this configuration from your **Nabu Casa URL**. You can find this under Configuration -> "Home Assistant Cloud"_
 
+#### Strava must be able to reach your webhook
+
+Strava delivers updates by calling `https://<your external URL>/api/strava/webhook`. Anything that blocks or challenges that request stops automatic updates.
+
+- **Use the standard HTTPS port (443).** Since late December 2026, Strava rejects callback URLs on a non-standard port such as `https://example.com:8443`, with `400 Bad Request` ([#363](https://github.com/craibo/ha_strava/issues/363)). A subscription already registered on such a port may still be listed but no longer receive events, so your sensors keep showing the last known activity.
+- **Use a valid TLS certificate.** The integration verifies the certificate of your external URL before it registers the webhook.
+- **Cloudflare: turn off Bot Fight Mode.** When it is enabled, it blocks Strava's callbacks with a Managed Challenge, and Strava reports `GET to callback URL does not return 200`. WAF skip rules cannot exempt a path from Bot Fight Mode. If you have your own WAF or country rules, also make sure they allow `/api/strava/webhook`.
+
+After changing any of these, reload the integration so that it registers the webhook again.
+
 ### 2. Obtain your Strava API credentials
 
 Head over to your **Strava Profile** and go to `Settings` > `My API Application` (or click [here](https://www.strava.com/settings/api)).
